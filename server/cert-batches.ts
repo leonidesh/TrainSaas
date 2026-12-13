@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify'
+import { createHash } from 'node:crypto'
 import { Readable } from 'node:stream'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import archiver from 'archiver'
@@ -22,6 +23,8 @@ const summarySql = `SELECT b.id,b.courseId,b.courseName,b.createdAt,b.issuedOn,b
 
 export function registerBatches(app: FastifyInstance, s: CertStore) {
   const db = s.db
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('cert_batches') WHERE name='payloadHash'").get())
+    db.exec('ALTER TABLE cert_batches ADD COLUMN payloadHash TEXT')
   const byBatch = (tid: number, id: number) =>
     s.need<Batch>('SELECT * FROM cert_batches WHERE tenantId=? AND id=?', tid, id)
   const results = (id: number) =>
@@ -97,12 +100,35 @@ export function registerBatches(app: FastifyInstance, s: CertStore) {
   function create(tid: number, form: Form, retryOf?: number) {
     const t = s.tenant(tid)
     const key = requestId(form)
-    const existing = s.one<{ id: number }>(
-      'SELECT id FROM cert_batches WHERE tenantId=? AND requestId=?',
+    // Hash the submitted JSON before resolving defaults so retries survive local midnight.
+    const canonical = JSON.stringify([retryOf ?? null, form], (_, value) =>
+      value && typeof value === 'object' && !Array.isArray(value)
+        ? Object.fromEntries(
+            Object.keys(value)
+              .sort()
+              .map((k) => [k, value[k]]),
+          )
+        : value,
+    )
+    const hash = createHash('sha256').update(canonical).digest('hex')
+    const existing = s.one<Batch & { payloadHash: string | null; retryOf: number | null }>(
+      'SELECT id,courseId,issuedOn,expiresOn,retryOf,payloadHash FROM cert_batches WHERE tenantId=? AND requestId=?',
       tid,
       key,
     )
-    if (existing) return existing
+    if (existing) {
+      // Older installations only retained the effective course and dates.
+      const matches =
+        existing.payloadHash !== null
+          ? existing.payloadHash === hash
+          : existing.retryOf === (retryOf ?? null) &&
+            (retryOf !== undefined ||
+              (existing.courseId === Number(form.courseId) &&
+                (!form.issuedOn || existing.issuedOn === form.issuedOn) &&
+                existing.expiresOn === (form.expiresOn || '')))
+      if (!matches) throw new RequestError('请求编号已用于其他批量操作，请使用新的请求编号', 409)
+      return { id: existing.id }
+    }
     const source = retryOf !== undefined ? byBatch(tid, retryOf) : undefined
     const cid = source?.courseId ?? Number(form.courseId)
     const course = s.need<{ name: string }>('SELECT name FROM courses WHERE tenantId=? AND id=?', tid, cid)
@@ -129,7 +155,7 @@ export function registerBatches(app: FastifyInstance, s: CertStore) {
       const { lastInsertRowid } = db
         .prepare(
           `INSERT INTO cert_batches(tenantId,courseId,courseName,operator,createdAt,
-        issuedOn,expiresOn,logo,signature,retryOf,requestId) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+        issuedOn,expiresOn,logo,signature,retryOf,requestId,payloadHash) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
         )
         .run(
           tid,
@@ -143,6 +169,7 @@ export function registerBatches(app: FastifyInstance, s: CertStore) {
           t.signature || t.name,
           retryOf ?? null,
           key,
+          hash,
         )
       const add =
         db.prepare(`INSERT INTO cert_items(batchId,studentId,studentName,studentCode,enrollmentId,status,reason,number)

@@ -144,3 +144,27 @@ test('批次失败后只重试已修正的学员，保留原结果', async (t) =
   assert.equal((await api('batches/' + task.id)).failed, 1)
   assert.equal((await api('certificates')).total, 2)
 })
+
+test('批次请求跨重启重放，拒绝同键更换课程、日期、负载或操作', async (t) => {
+  const svc = await service(t, { quick: true })
+  const { api, poll } = svc
+  const courseId = (await api('courses'))[0].id
+  const requestId = randomUUID()
+  const body = { courseId, requestId }
+  const first = await api('batches', body)
+  const original = await poll(first.id)
+  await svc.stop()
+  await svc.start()
+  assert.deepEqual(await api('batches', { requestId, courseId }), first)
+  for (const [route, payload] of [
+    ['batches', { ...body, courseId: 99 }],
+    ['batches', { ...body, expiresOn: '2099-12-31' }],
+    ['batches', { ...body, issuedOn: original.issuedOn }],
+    ['batches', { ...body, studentIds: [1] }],
+    ['batches/' + first.id + '/retry', { requestId }],
+  ]) {
+    await assert.rejects(api(route, payload), / 409 /)
+  }
+  assert.deepEqual(await api('batches/' + first.id), original)
+  assert.equal((await api('batches')).length, 1)
+})
