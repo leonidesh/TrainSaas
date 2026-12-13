@@ -21,7 +21,8 @@ GET /certificates/:id -> Cert加 logs:[{action中文,operator,createdAt,reason,b
 POST /certificates/preview {enrollmentId,issuedOn,expiresOn,requestId} -> PNG二进制；POST /certificates 同负载同requestId -> Cert；POST /certificates/:id/revoke {reason} -> {ok:true}
 POST /batches/preview {courseId,issuedOn,expiresOn} -> Item[] status为pending/skipped
 POST /batches {courseId,issuedOn,expiresOn,requestId} -> {id}；POST /batches/:id/retry {requestId} -> {id}
-GET /batches -> Batch[]；GET /batches/:id -> Batch加items:Item[]；GET /batches/:id/zip 二进制
+同一机构同一课程有待处理批次时，相同 requestId 复用原批次，不同 requestId 创建新批次返回 409。批次完成后，每位学员的 status 为 issued、skipped 或 failed。处理中的 pending 仅表示暂未完成。
+GET /batches?courseId=（可选，仅返回指定课程） -> Batch[]；GET /batches/:id -> Batch加items:Item[]；GET /batches/:id/zip 二进制
 Batch={id,courseId,courseName,createdAt,issuedOn,expiresOn,total,issued,skipped,failed,done:boolean,downloadable:number}
 Item={studentId,studentName,studentCode,enrollmentId,status:pending/issued/skipped/failed,reason,number}
 所有requestId用crypto.randomUUID()。

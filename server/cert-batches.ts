@@ -119,6 +119,13 @@ export function registerBatches(app: FastifyInstance, s: CertStore) {
     if (!rows.some((r) => r.status === 'pending'))
       throw new RequestError(source ? '没有失败项可重试' : '没有符合条件的学员，请核对结业与颁发日期')
     const id = atomic(db, () => {
+      const active = db
+        .prepare(
+          `SELECT b.id FROM cert_items i JOIN cert_batches b ON i.batchId=b.id
+        WHERE i.status='pending' AND b.tenantId=? AND b.courseId=? LIMIT 1`,
+        )
+        .get(tid, cid)
+      if (active) throw new RequestError('本课程的批次 #' + active.id + ' 正在颁发，请查看进度', 409)
       const { lastInsertRowid } = db
         .prepare(
           `INSERT INTO cert_batches(tenantId,courseId,courseName,operator,createdAt,
@@ -171,9 +178,12 @@ export function registerBatches(app: FastifyInstance, s: CertStore) {
   function describe(b: Summary) {
     return { ...b, done: b.total === b.issued + b.failed + b.skipped }
   }
-  app.get('/api/batches', async (req) => {
+  app.get<{ Querystring: { courseId?: string } }>('/api/batches', async (req) => {
     const t = s.tenant(req.tenantId)
-    const rows = db.prepare(summarySql + ' GROUP BY b.id ORDER BY b.id DESC').all(s.day(t), t.id) as Summary[]
+    const courseId = req.query.courseId
+    const rows = db
+      .prepare(summarySql + (courseId ? ' AND b.courseId=?' : '') + ' GROUP BY b.id ORDER BY b.id DESC')
+      .all(s.day(t), t.id, ...(courseId ? [courseId] : [])) as Summary[]
     return rows.map(describe)
   })
   app.get<{ Params: { id: string } }>('/api/batches/:id', async (req) => {

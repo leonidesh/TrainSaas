@@ -172,3 +172,63 @@ test('右上角账号下拉菜单切换后，证书请求跟随当前身份', as
   await p.getByRole('menuitem', { name: /alice@east/ }).click()
   await p.getByRole('button', { name: /切换管理员.*alice/ }).waitFor()
 })
+
+test('课程详情锁定课程，双击仅提交一次，跨页处理并显示三类逐人结果', async (t) => {
+  const { url, api, poll } = await service(t, { quick: true })
+  const [course] = await api('courses')
+  const other = await api('courses', { name: '其他课程', status: 'published' })
+  const rows = Array.from({ length: 22 }, (_, i) => ({
+    row: i + 2,
+    name: i === 0 ? 'W'.repeat(180) : '课程学员' + i,
+  }))
+  await api('students/import', { rows })
+  const ids = (await api('students')).slice(0, 22).map((s) => s.id)
+  await api('enrollments', { studentIds: ids, courseIds: [course.id] })
+  const selected = (await api('enrollments')).filter((e) => ids.includes(e.studentId))
+  await api('enrollments/complete', { ids: selected.map((e) => e.id), completedOn: '2025-01-01' })
+  const browser = await chromium.launch({ channel: 'chrome', headless: true })
+  t.after(() => browser.close())
+  const p = await browser.newPage({ viewport: { width: 1440, height: 920 }, locale: 'zh-CN' })
+  p.setDefaultTimeout(10000)
+  let submits = 0
+  p.on('request', (req) => {
+    if (req.method() === 'POST' && req.url() === url + '/api/batches') submits++
+  })
+  await p.goto(url)
+  await p.locator('nav button').filter({ hasText: '课程管理' }).click()
+  await p.getByRole('button', { name: 'Safety 101' }).click()
+  const drawer = p.locator('.ant-drawer:visible')
+  await drawer.getByRole('button', { name: /批量颁发证书/ }).click()
+  const modal = p.locator('.ant-modal:visible').last()
+  await modal.getByText('预计颁发 23 人').waitFor()
+  assert.ok(
+    await modal
+      .locator('.ant-select')
+      .first()
+      .evaluate((e) => e.classList.contains('ant-select-disabled')),
+  )
+  const confirm = modal.getByRole('button', { name: /确认颁发/ })
+  await confirm.dblclick()
+  await modal.getByText(/正在处理/).waitFor()
+  const [batch] = await api('batches?courseId=' + course.id)
+  assert.equal(batch.total, 25)
+  assert.equal(submits, 1)
+  assert.equal((await api('batches?courseId=' + other.id)).length, 0)
+  await api('batches', { courseId: course.id, requestId: crypto.randomUUID() }, { reject: true })
+  await modal.locator('.ant-modal-close').click()
+  await drawer.getByRole('button', { name: /查看进度/ }).click()
+  await modal.getByText(/处理完成.*25.*25/).waitFor()
+  for (const label of ['已颁发 22', '已跳过 2', '失败 1'])
+    await modal.getByText(label, { exact: true }).waitFor()
+  const final = await poll(batch.id)
+  assert.equal(new Set(final.items.map((i) => i.studentId)).size, 25)
+  for (const item of final.items) {
+    assert.ok(['issued', 'skipped', 'failed'].includes(item.status))
+    assert.ok(item.status === 'issued' ? item.number : item.reason)
+  }
+  assert.equal((await api('batches')).length, 1)
+  assert.deepEqual(await api('batches', null, { tenant: 'b' }), [])
+  await modal.locator('.ant-modal-close').click()
+  await drawer.getByRole('button', { name: '颁发记录' }).click()
+  await modal.getByText('Safety 101', { exact: true }).waitFor()
+})

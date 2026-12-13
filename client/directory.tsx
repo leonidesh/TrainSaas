@@ -40,6 +40,7 @@ import {
 } from './shared'
 import { EnrollmentTable } from './enroll'
 import { CertificateTable } from './cert'
+import { CourseBatchActions } from './batch'
 
 const phoneKey = (phone: string) => phone?.replace(/[\s()-]/g, '') || ''
 const emailKey = (email: string) => email?.trim().toLowerCase() || ''
@@ -617,6 +618,7 @@ export function RecordOverlay({ kind, data }: Overlay) {
           />
         </div>
         <Tabs
+          tabBarExtraContent={!student && <CourseBatchActions courseId={r.id} />}
           items={[
             { key: 'enroll', label: student ? '选课记录' : '学员名单', children: enrolls },
             {

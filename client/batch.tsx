@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Button, DatePicker, Form, Modal, Progress, Select } from 'antd'
-import { DownloadOutlined, PlusOutlined, RedoOutlined } from '@ant-design/icons'
+import { DownloadOutlined, PlusOutlined, RedoOutlined, SafetyCertificateOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import {
   Badge,
@@ -31,6 +31,7 @@ type Item = {
 }
 type Batch = {
   id: number
+  courseId: number
   courseName: string
   issuedOn: string
   expiresOn: string
@@ -192,6 +193,7 @@ function CreateBatch({ initial }: { initial?: number }) {
           <Form.Item label="课程" required style={{ marginBottom: 0 }}>
             <Select
               value={courseId}
+              disabled={busy || initial !== undefined}
               showSearch
               optionFilterProp="label"
               options={pick(courses)}
@@ -247,21 +249,24 @@ function CreateBatch({ initial }: { initial?: number }) {
 }
 
 // Keep the last result visible while polling. Stop when the dialog closes or a task ends.
-function usePolling<T>(path: string, incomplete: (data: T) => boolean) {
+function usePolling<T>(path: string, incomplete: (data: T) => boolean, refreshOnLoad = true) {
   const { api, refresh } = useWork()
   const [n, retry] = useState(0)
   const [state, set] = useState<{ data?: T; error?: string }>({})
   useEffect(() => {
     let active = true,
       timer: number | undefined
+    let polling = false
     set({})
     async function read() {
       try {
         const data: T = await api(path)
         if (!active) return
         set({ data })
-        if (incomplete(data)) timer = window.setTimeout(read, 1000)
-        else refresh()
+        if (incomplete(data)) {
+          polling = true
+          timer = window.setTimeout(read, 1000)
+        } else if (polling || refreshOnLoad) refresh()
       } catch (e: any) {
         if (active) set({ error: e.message || '加载失败' })
       }
@@ -271,19 +276,63 @@ function usePolling<T>(path: string, incomplete: (data: T) => boolean) {
       active = false
       window.clearTimeout(timer)
     }
-  }, [path, n])
+  }, [path, n, refreshOnLoad])
   return { ...state, retry: () => retry(n + 1) }
 }
 
-function History() {
+const batchPath = (id?: number) => (id ? 'batches?courseId=' + id : 'batches')
+
+export function CourseBatchActions({ courseId }: { courseId: number }) {
+  const { open } = useWork()
+  const { data, error, retry } = usePolling<Batch[]>(
+    batchPath(courseId),
+    (rows) => rows.some((row) => !row.done),
+    false,
+  )
+  const running = data?.find((row) => !row.done)
+  return (
+    <div className="flexline">
+      {error ? (
+        <Button onClick={retry}>重新加载批次</Button>
+      ) : (
+        !!data?.length && (
+          <Button type="link" onClick={() => open('batches', courseId)}>
+            颁发记录
+          </Button>
+        )
+      )}
+      {running ? (
+        <Button type="primary" onClick={() => open('batch', running.id)}>
+          查看进度（{count(running)}/{running.total}）
+        </Button>
+      ) : (
+        <Button
+          type="primary"
+          disabled={!data}
+          icon={<SafetyCertificateOutlined />}
+          onClick={() => open('batchNew', courseId)}
+        >
+          批量颁发证书
+        </Button>
+      )}
+    </div>
+  )
+}
+
+function History({ courseId }: { courseId?: number }) {
   const { open, back } = useWork()
-  const { data, error, retry } = usePolling<Batch[]>('batches', (rows) => rows.some((r) => !r.done))
+  const { data, error, retry } = usePolling<Batch[]>(batchPath(courseId), (rows) => rows.some((r) => !r.done))
   return (
     <Modal open centered width={880} title="颁发批次" onCancel={back} styles={bodyStyle} footer={null}>
       <div className="col">
         <div className="split">
           <p>查看批量颁发进度、逐人结果及有效证书压缩包。</p>
-          <Button type="primary" icon={<PlusOutlined />} onClick={() => open('batchNew')}>
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            disabled={!!courseId && (!data || data.some((r) => !r.done))}
+            onClick={() => open('batchNew', courseId)}
+          >
             批量颁发
           </Button>
         </div>
@@ -437,6 +486,6 @@ function Detail({ id }: { id: number }) {
 
 export function BatchOverlay({ kind, data }: Overlay) {
   if (kind === 'batchNew') return <CreateBatch initial={data} />
-  if (kind === 'batches') return <History />
+  if (kind === 'batches') return <History courseId={data} />
   return <Detail id={data} />
 }
