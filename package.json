@@ -3,6 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "demo": "npm ci && npm run build && npm start",
+    "acceptance": "npm run build && node tests/acceptance.mjs",
     "seed:load": "npm run build -w @trainsaas/server && node build/load.js",
     "start:load": "node build/load.js --serve",
     "build": "npm run build -w @trainsaas/server && npm run build -w @trainsaas/client",
