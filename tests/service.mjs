@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import assert from 'node:assert/strict'
 
-export async function service(t, { quick = false, path } = {}) {
+export async function service(t, { quick = false, path, fixedClock = false } = {}) {
   let child, base
   const db = path || resolve('work', 'test-' + crypto.randomUUID() + '.sqlite')
   async function stop() {
@@ -16,7 +16,8 @@ export async function service(t, { quick = false, path } = {}) {
   }
   t.after(stop)
   async function start() {
-    child = spawn(process.execPath, ['build/index.js'], {
+    const preload = fixedClock ? ['--import', './tests/clock.mjs'] : []
+    child = spawn(process.execPath, [...preload, 'build/index.js'], {
       windowsHide: true,
       env: { ...process.env, PORT: '0', TRAIN_EMPTY: quick ? '0' : '1', DB_PATH: db },
       stdio: ['ignore', 'pipe', 'inherit'],

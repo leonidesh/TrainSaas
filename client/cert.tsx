@@ -27,6 +27,7 @@ const defaults = { page: 1, pageSize: 20, sort: 'issuedOn', order: 'desc' }
 export function CertificateTable({ scope }: { scope?: { studentId?: number; courseId?: number } }) {
   const { t, api, courses, open, revision } = useWork()
   const { download, busy } = useAction()
+  const { download: exportCsv, busy: exporting } = useAction()
   const [filters, F] = useState<Row>({})
   const [order, O] = useState(defaults)
   const change = (part: Row) => {
@@ -37,7 +38,8 @@ export function CertificateTable({ scope }: { scope?: { studentId?: number; cour
     F({})
     O({ ...order, page: 1 })
   }
-  const params = query({ ...filters, ...order, ...scope })
+  const criteria = { ...filters, ...scope, sort: order.sort, order: order.order }
+  const params = query({ ...criteria, page: order.page, pageSize: order.pageSize })
   const { data, loading, error, retry } = useLoad<{ items: Row[]; total: number }>(
     () => api('certificates?' + params),
     [revision, params],
@@ -97,6 +99,15 @@ export function CertificateTable({ scope }: { scope?: { studentId?: number; cour
             <p>颁发日期和到期日期按机构时区 {t.zone} 显示</p>
           </div>
           <div className="flexline">
+            <Button
+              icon={<DownloadOutlined />}
+              title="按当前筛选和排序导出全部匹配证书"
+              loading={exporting}
+              disabled={exporting || loading || !data?.total}
+              onClick={() => exportCsv('certificates/export.csv?' + query(criteria), '证书名单.csv')}
+            >
+              导出 CSV
+            </Button>
             <Button onClick={() => open('batches')} icon={<HistoryOutlined />}>
               颁发批次
             </Button>
@@ -395,7 +406,12 @@ function Detail({ id }: { id: number }) {
               到期日期: c.expiresOn || '长期有效',
               机构时区: t.zone,
               操作者: c.operator,
-              实际颁发时间: <Moment value={c.createdAt} />,
+              实际颁发时间: (
+                <>
+                  <Moment value={c.createdAt} zone={t.zone} />
+                  <p>机构时区 · {t.zone}</p>
+                </>
+              ),
             }}
           />
           <div className="flexline">

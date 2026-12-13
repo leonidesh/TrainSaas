@@ -3,48 +3,72 @@ import type { FastifyInstance } from 'fastify'
 import { RequestError, required, text } from './core.js'
 import { CertStore, statusSql, type Form } from './cert-store.js'
 import { registerBatches } from './cert-batches.js'
+import { certificateStream } from './cert-csv.js'
 
 type Id = { Params: { id: string } }
 const columns = ['number', 'studentName', 'issuedOn', 'expiresOn']
 
+type Query = { Querystring: Record<string, string> }
+function certificateQuery(q: Query['Querystring'], tenantId: number, day: string) {
+  const filters: string[] = []
+  const values: Array<number | string> = [day, tenantId]
+  const filter = (sql: string, ...args: string[]) => {
+    filters.push(sql)
+    values.push(...args)
+  }
+  if (text(q.q))
+    filter('(instr(lower(studentName),lower(?)) OR instr(lower(number),lower(?)))', q.q.trim(), q.q.trim())
+  if (text(q.studentCode)) filter('instr(lower(studentCode),lower(?))', q.studentCode.trim())
+  for (const key of ['studentId', 'courseId', 'operator', 'status']) {
+    if (text(q[key])) filter(key + '=?', q[key].trim())
+  }
+  if (text(q.from)) filter('issuedOn>=?', q.from)
+  if (text(q.to)) filter('issuedOn<=?', q.to)
+  const sort = columns.includes(q.sort) ? q.sort : 'issuedOn'
+  const order = q.order === 'asc' ? 'ASC' : 'DESC'
+  const by =
+    (sort === 'expiresOn' ? "(expiresOn='') ASC, " : '') +
+    sort +
+    (sort === 'number' || sort === 'studentName' ? ' COLLATE NOCASE ' : ' ') +
+    order +
+    ', number DESC'
+  const records =
+    `FROM (SELECT *,${statusSql} status FROM certificates WHERE tenantId=?)` +
+    (filters.length ? ' WHERE ' + filters.join(' AND ') : '')
+  return { records, values, ordered: records + ' ORDER BY ' + by }
+}
+
 export function registerCertificates(app: FastifyInstance, db: DatabaseSync) {
   const s = new CertStore(db)
-  app.get<{ Querystring: Record<string, string> }>('/api/certificates', async (req) => {
+  db.exec(`CREATE INDEX IF NOT EXISTS cert_by_student_name
+    ON certificates(tenantId,studentName COLLATE NOCASE ASC,number DESC)`)
+  app.get<Query>('/api/certificates', async (req) => {
     const t = s.tenant(req.tenantId)
     const q = req.query
-    const filters: string[] = []
-    const values: Array<number | string> = [s.day(t), t.id]
-    const filter = (sql: string, ...args: string[]) => {
-      filters.push(sql)
-      values.push(...args)
-    }
-    if (text(q.q))
-      filter('(instr(lower(studentName),lower(?)) OR instr(lower(number),lower(?)))', q.q.trim(), q.q.trim())
-    if (text(q.studentCode)) filter('instr(lower(studentCode),lower(?))', q.studentCode.trim())
-    for (const key of ['studentId', 'courseId', 'operator', 'status']) {
-      if (text(q[key])) filter(key + '=?', q[key].trim())
-    }
-    if (text(q.from)) filter('issuedOn>=?', q.from)
-    if (text(q.to)) filter('issuedOn<=?', q.to)
-    const sort = columns.includes(q.sort) ? q.sort : 'issuedOn'
-    const order = q.order === 'asc' ? 'ASC' : 'DESC'
-    const by =
-      (sort === 'expiresOn' ? "(expiresOn='') ASC, " : '') +
-      sort +
-      ' COLLATE NOCASE ' +
-      order +
-      ', number DESC'
-    const records =
-      `FROM (SELECT *,${statusSql} status FROM certificates WHERE tenantId=?)` +
-      (filters.length ? ' WHERE ' + filters.join(' AND ') : '')
+    const { records, ordered, values } = certificateQuery(q, t.id, s.day(t))
     const page = Math.max(1, Math.floor(Number(q.page) || 1))
     const size = Math.min(100, Math.max(1, Math.floor(Number(q.pageSize) || 20)))
     const { total } = s.need<{ total: number }>('SELECT COUNT(*) total ' + records, ...values)
     const items = db
-      .prepare('SELECT * ' + records + ' ORDER BY ' + by + ' LIMIT ? OFFSET ?')
+      .prepare('SELECT * ' + ordered + ' LIMIT ? OFFSET ?')
       .all(...values, size, (page - 1) * size)
     return { items, total }
   })
+  for (const suffix of ['export.csv', 'export']) {
+    app.get<Query>('/api/certificates/' + suffix, async (req, reply) => {
+      const t = s.tenant(req.tenantId)
+      const day = s.day(t)
+      const { ordered, values } = certificateQuery(req.query, t.id, day)
+      const sql =
+        'SELECT number, studentName, courseName, issuedOn, expiresOn, operator, status, studentCode, createdAt ' +
+        ordered
+      return reply
+        .type('text/csv; charset=utf-8')
+        .header('Content-Disposition', 'attachment; filename="certificates-' + day + '.csv"')
+        .header('Cache-Control', 'no-store')
+        .send(certificateStream(db, { sql, values, zone: t.zone }))
+    })
+  }
   app.get<Id>('/api/certificates/:id', async (req) => {
     const t = s.tenant(req.tenantId)
     const c = s.cert(t, Number(req.params.id))

@@ -58,9 +58,9 @@ export function today(t: Tenant) {
 export function local(t: Tenant, time: string) {
   return DateTime.fromISO(time, { zone: 'utc' }).setZone(zoneOf(t))
 }
-export function Moment({ value }: { value: string }) {
+export function Moment({ value, zone }: { value: string; zone?: string }) {
   const { t } = useWork()
-  const date = local(t, value)
+  const date = zone ? DateTime.fromISO(value, { zone: 'utc' }).setZone(zone) : local(t, value)
   return value ? (
     <Tooltip title={date.toFormat('yyyy-MM-dd HH:mm:ss ZZZZ') + ' (' + date.toFormat('ZZ') + ')'}>
       <span style={{ whiteSpace: 'nowrap' }}>{date.toFormat('yyyy-MM-dd HH:mm')}</span>
