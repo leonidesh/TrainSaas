@@ -77,7 +77,7 @@ test('Chrome 管理员操作全流程', async (t) => {
     assert.match(download.suggestedFilename(), /zip$/)
     await modal.locator('.ant-modal-close').click()
     await btn('切换管理员').click()
-    await p.locator('.chooser').getByText('机构 B', { exact: false }).first().click()
+    await p.locator('.chooser').getByText('West', { exact: false }).first().click()
     await p.getByText('暂无学员', { exact: true }).first().waitFor()
     assert.deepEqual(errors, [])
   } catch (e) {
@@ -120,7 +120,7 @@ test('证书列表：加载、空数据、第二页查询出错与保留条件�
             courseName: '课程',
             issuedOn: '2026-01-01',
             status: 'valid',
-            operator: '管理员 A',
+            operator: 'alice@east.test',
           },
         ],
         total: 21,

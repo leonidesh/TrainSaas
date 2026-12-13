@@ -14,8 +14,16 @@ export function initialize(db: DatabaseSync) {
       updatedAt TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
     ) STRICT;
     INSERT OR IGNORE INTO tenants(id,name,admin,token,zone,signature) VALUES
-      (1,'机构 A','管理员 A',lower(hex(randomblob(24))),'Asia/Shanghai','机构 A'),
-      (2,'机构 B','管理员 B',lower(hex(randomblob(24))),'America/New_York','机构 B');
+      (1,'East','alice@east.test',lower(hex(randomblob(24))),'Australia/Sydney','East'),
+      (2,'West','bob@west.test',lower(hex(randomblob(24))),'Australia/Perth','West');
+    UPDATE tenants SET name='East',admin='alice@east.test',zone='Australia/Sydney',
+      signature=CASE WHEN signature='机构 A' THEN 'East' ELSE signature END
+      WHERE id=1 AND name='机构 A' AND admin='管理员 A';
+    UPDATE tenants SET name='West',admin='bob@west.test',zone='Australia/Perth',
+      signature=CASE WHEN signature='机构 B' THEN 'West' ELSE signature END
+      WHERE id=2 AND name='机构 B' AND admin='管理员 B';
+    CREATE UNIQUE INDEX IF NOT EXISTS tenant_admin ON tenants(admin COLLATE NOCASE);
+    CREATE TABLE IF NOT EXISTS fixtures (name TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS students (
       id INTEGER PRIMARY KEY,
       tenantId INTEGER NOT NULL REFERENCES tenants(id),

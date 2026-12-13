@@ -3,6 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "seed:load": "npm run build -w @trainsaas/server && node build/load.js",
+    "start:load": "node build/load.js --serve",
     "build": "npm run build -w @trainsaas/server && npm run build -w @trainsaas/client",
     "start": "node build/index.js",
     "check": "npm run check --workspaces",

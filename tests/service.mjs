@@ -4,9 +4,9 @@ import { resolve } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import assert from 'node:assert/strict'
 
-export async function service(t) {
+export async function service(t, { quick = false, path } = {}) {
   let child, base
-  const db = resolve('work', 'test-' + crypto.randomUUID() + '.sqlite')
+  const db = path || resolve('work', 'test-' + crypto.randomUUID() + '.sqlite')
   async function stop() {
     if (child && child.exitCode === null && !child.signalCode) {
       const exit = once(child, 'exit')
@@ -18,7 +18,7 @@ export async function service(t) {
   async function start() {
     child = spawn(process.execPath, ['build/index.js'], {
       windowsHide: true,
-      env: { ...process.env, PORT: '0', DB_PATH: db },
+      env: { ...process.env, PORT: '0', TRAIN_EMPTY: quick ? '0' : '1', DB_PATH: db },
       stdio: ['ignore', 'pipe', 'inherit'],
     })
     base = await new Promise((ok, fail) => {

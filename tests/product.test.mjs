@@ -5,7 +5,7 @@ import Excel from 'exceljs'
 import { DateTime } from 'luxon'
 import { writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
-const today = DateTime.now().setZone('Asia/Shanghai').toISODate()
+const today = DateTime.now().setZone('Australia/Sydney').toISODate()
 const issue = { issuedOn: today, expiresOn: '' }
 const tenantB = { tenant: 'b' }
 
@@ -70,7 +70,7 @@ test('单人颁发、PNG 快照、吊销重发、复训与状态', async (t) => 
   assert.equal(
     (
       await api(
-        'certificates?q=' + encodeURIComponent('陈嘉') + '&operator=' + encodeURIComponent('管理员 A'),
+        'certificates?q=' + encodeURIComponent('陈嘉') + '&operator=' + encodeURIComponent('alice@east.test'),
       )
     ).total,
     1,

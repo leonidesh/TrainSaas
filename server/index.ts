@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 import fastify from 'fastify'
 import serveStatic from '@fastify/static'
 import { registerCertificates } from './certificates.js'
+import { seedQuickStart } from './quickstart.js'
 import { initialize } from './schema.js'
 import { registerCore } from './routes.js'
 
@@ -23,7 +24,8 @@ app.setErrorHandler((err: Error & { statusCode?: number }, _req, reply) => {
 })
 
 registerCore(app, db)
-registerCertificates(app, db)
+const store = registerCertificates(app, db)
+if (process.env.TRAIN_EMPTY !== '1') await seedQuickStart(store)
 const dist = resolve('dist')
 if (existsSync(dist)) await app.register(serveStatic, { root: dist })
 app.setNotFoundHandler((req, reply) => {

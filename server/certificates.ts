@@ -64,7 +64,23 @@ export function registerCertificates(app: FastifyInstance, db: DatabaseSync) {
   app.get<Id>('/api/certificates/:id/png', async (req, reply) => {
     const c = s.cert(s.tenant(req.tenantId), Number(req.params.id))
     if (c.status !== 'valid') throw new RequestError('仅有效证书允许下载', 409)
-    const image = s.need<{ png: Uint8Array }>('SELECT png FROM cert_images WHERE certificateId=?', c.id)
+    let image = s.one<{ png: Uint8Array }>('SELECT png FROM cert_images WHERE certificateId=?', c.id)
+    if (!image && c.number.startsWith('LOAD-')) {
+      const png = await s.renderer.render({
+        no: c.number,
+        name: c.studentName,
+        course: c.courseName,
+        logo: '',
+        signature: c.tenantId === 1 ? 'East' : 'West',
+        issued: c.issuedOn,
+        expiry: c.expiresOn,
+        status: '有效',
+      })
+      if (s.cert(s.tenant(req.tenantId), c.id).status !== 'valid') throw new RequestError('此证书已失效', 409)
+      s.db.prepare('INSERT OR IGNORE INTO cert_images(certificateId,png) VALUES(?,?)').run(c.id, png)
+      image = { png }
+    }
+    if (!image) throw new RequestError('证书图片不存在', 404)
     return reply
       .type('image/png')
       .header('Cache-Control', 'no-store')
@@ -82,4 +98,5 @@ export function registerCertificates(app: FastifyInstance, db: DatabaseSync) {
     s.revoke(s.tenant(req.tenantId), Number(req.params.id), required(req.body?.reason, '吊销原因')),
   )
   registerBatches(app, s)
+  return s
 }

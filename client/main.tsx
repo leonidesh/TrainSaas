@@ -57,6 +57,7 @@ const cities: Record<string, string> = {
   Tokyo: '东京',
   Paris: '巴黎',
   Sydney: '悉尼',
+  Perth: '珀斯',
   'Los Angeles': '洛杉矶',
   Vancouver: '温哥华',
   Toronto: '多伦多',
@@ -217,9 +218,15 @@ function Site({ t, tenants, change }: { t: Tenant; tenants: Tenant[]; change: (t
   const unsaved = useRef(false)
   const api = (url: string, body?: any, method?: string, binary?: boolean) =>
     request(t, url, body, method, binary)
+  // The certificate list is already paginated. Do not load the whole training history with it.
+  const needsHistory =
+    page === 'enrollments' ||
+    stack.some(({ kind }) =>
+      ['student', 'course', 'toggle', 'enroll', 'enrollment', 'issue', 'certificate'].includes(kind),
+    )
   const list = useLoad<[Row[], Row[], Row[]]>(
-    () => Promise.all([api('students'), api('courses'), api('enrollments')]),
-    [revision],
+    () => Promise.all([api('students'), api('courses'), needsHistory ? api('enrollments') : []]),
+    [revision, needsHistory],
   )
   const [students, courses, enrollments] = list.data || [[], [], []]
   const close = () => {
@@ -270,7 +277,7 @@ function Site({ t, tenants, change }: { t: Tenant; tenants: Tenant[]; change: (t
             if (a.id !== t.id) check(() => change(a))
           }}
         >
-          <Avatar style={{ background: a.id === 1 ? '#315fd8' : '#0d8b86' }}>{a.id === 1 ? 'A' : 'B'}</Avatar>
+          <Avatar style={{ background: a.id === 1 ? '#315fd8' : '#0d8b86' }}>{a.name.slice(0, 1)}</Avatar>
           <span className="fill ellipsis">
             {a.name}
             <p className="small">{a.admin}</p>
@@ -370,7 +377,7 @@ function Site({ t, tenants, change }: { t: Tenant; tenants: Tenant[]; change: (t
             <span className="divider" />
             <button className="account" onClick={() => S(!switching)} aria-label="当前管理员">
               <Avatar style={{ background: '#e5eeff', color: '#2558cc', fontWeight: 600 }}>
-                {t.id === 1 ? 'A' : 'B'}
+                {t.name.slice(0, 1)}
               </Avatar>
               <span className="hide-xs">{t.admin}</span>
             </button>
