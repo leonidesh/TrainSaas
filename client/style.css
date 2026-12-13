@@ -243,7 +243,7 @@ nav hr {
   background: #f4f7fc;
 }
 .panel {
-  padding: 28px 32px 98px;
+  padding: 28px 32px 32px;
   max-width: 1820px;
   margin: auto;
 }
@@ -385,36 +385,36 @@ nav hr {
   border-radius: 50%;
   background: currentColor;
 }
-.chooser {
+.admin-option {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: 244px;
-  max-width: 80vw;
+  align-items: center;
+  gap: 12px;
+  width: min(260px, 74vw);
+  padding: 5px 2px;
 }
-.chooser .account {
-  padding: 10px;
-  text-align: left;
-  border: 1px solid var(--line);
+.admin-option strong {
+  font-weight: 500;
 }
-.chooser .account.selected {
+.admin-option .small {
+  margin-top: 2px;
+  color: #66758b;
+}
+.admin-trigger {
+  padding: 5px 9px;
+  cursor: pointer;
+}
+.admin-trigger .anticon-down {
+  font-size: 12px;
+  color: #65748b;
+  transition: transform 0.16s;
+}
+.admin-trigger.ant-dropdown-open {
   background: #edf4ff;
-  border-color: #b3cbff;
-  color: var(--blue);
 }
-.switcher {
-  position: fixed;
-  bottom: 26px;
-  right: 28px;
-  z-index: 1200;
+.admin-trigger.ant-dropdown-open .anticon-down {
+  transform: rotate(180deg);
 }
-.switcher .ant-btn {
-  height: 42px;
-  padding-inline: 18px;
-  box-shadow: 0 4px 18px #2049a126;
-  border-color: #d5e0f7;
-  color: var(--blue);
-}
+
 .ant-modal-body {
   padding-top: 12px;
 }
@@ -488,7 +488,7 @@ nav hr {
     --sidebar: 190px;
   }
   .panel {
-    padding: 24px 20px 90px;
+    padding: 24px 20px 28px;
   }
   #bar {
     padding: 0 18px;
@@ -565,14 +565,7 @@ nav hr {
   .title .ant-btn {
     padding-inline: 10px;
   }
-  .switcher {
-    bottom: 74px;
-    right: 16px;
-  }
-  .switcher .ant-btn {
-    height: 37px;
-    padding-inline: 12px;
-  }
+
   .filter .search {
     width: 100%;
   }

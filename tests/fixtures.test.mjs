@@ -74,3 +74,35 @@ test('West 10 万证书压测库不修改快速启动文件，分页、原图和
   assert.equal((await api('certificates?q=' + c.number)).total, 0)
   assert.equal((await api('certificates?q=' + c.number, null, west)).total, 1)
 })
+
+test('证书操作者由 Bearer 身份决定，切换管理员后独立颁发及吊销', async (t) => {
+  const { url, api } = await service(t, { quick: true })
+  for (const headers of [{}, { authorization: 'Bearer invalid' }]) {
+    const res = await fetch(url + '/api/certificates', { headers })
+    assert.equal(res.status, 401)
+  }
+  const tenants = await api('tenants')
+  for (const tenant of ['a', 'b']) {
+    const own = { tenant },
+      other = { tenant: tenant === 'a' ? 'b' : 'a' }
+    const admin = tenants[tenant === 'a' ? 0 : 1].admin
+    const [alex] = await api('enrollments', null, own)
+    const cert = await api(
+      'certificates',
+      { enrollmentId: alex.id, requestId: crypto.randomUUID(), operator: 'ignored@example.test' },
+      own,
+    )
+    assert.equal(cert.operator, admin)
+    const path = 'certificates/' + cert.id
+    await api(path + '/revoke', { reason: '越权测试' }, { ...other, reject: true })
+    await api(path + '/revoke', { reason: '演示吊销', operator: 'ignored@example.test' }, own)
+    const { logs } = await api(path, null, own)
+    assert.deepEqual(
+      logs.map((l) => [l.action, l.operator]),
+      [
+        ['吊销', admin],
+        ['颁发', admin],
+      ],
+    )
+  }
+})

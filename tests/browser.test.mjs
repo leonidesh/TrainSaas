@@ -76,8 +76,10 @@ test('Chrome 管理员操作全流程', async (t) => {
     const [download] = await Promise.all([p.waitForEvent('download'), zip.click()])
     assert.match(download.suggestedFilename(), /zip$/)
     await modal.locator('.ant-modal-close').click()
-    await btn('切换管理员').click()
-    await p.locator('.chooser').getByText('West', { exact: false }).first().click()
+    const account = p.locator('#bar').getByRole('button', { name: /切换管理员.*alice@east\.test/ })
+    await account.click()
+    await p.getByRole('menuitem', { name: /bob@west\.test/ }).click()
+    await p.locator('#bar').getByText('bob@west.test').waitFor()
     await p.getByText('暂无学员', { exact: true }).first().waitFor()
     assert.deepEqual(errors, [])
   } catch (e) {
@@ -139,4 +141,34 @@ test('证书列表：加载、空数据、第二页查询出错与保留条件�
   assert.equal(requests.length, 2)
   assert.equal(requests[0], requests[1])
   assert.equal(new URLSearchParams(requests[1]).get('q'), '学员')
+})
+
+test('右上角账号下拉菜单切换后，证书请求跟随当前身份', async (t) => {
+  const { url, api } = await service(t, { quick: true })
+  const tenants = await api('tenants')
+  const browser = await chromium.launch({ channel: 'chrome', headless: true })
+  t.after(() => browser.close())
+  const p = await browser.newPage({ viewport: { width: 1366, height: 820 } })
+  p.setDefaultTimeout(6000)
+  await p.goto(url)
+  await p.getByText('Alex Lee', { exact: true }).first().waitFor()
+  assert.equal(await p.locator('.switcher').count(), 0)
+  for (const tenant of tenants) {
+    if (tenant.id === 2) {
+      await p.locator('#bar .admin-trigger').click()
+      await p.getByRole('menuitem', { name: /bob@west/ }).waitFor()
+      await p.screenshot({ path: 'work/admin-menu.png' })
+      await p.getByRole('menuitem', { name: /bob@west/ }).click()
+      await p.locator('#bar').getByText(tenant.admin).waitFor()
+    }
+    const query = p.waitForRequest((r) => r.url().includes('/api/certificates?'))
+    await p.locator('nav button').filter({ hasText: '证书管理' }).click()
+    const request = await query
+    assert.ok(request.headers().authorization === 'Bearer ' + tenant.token, '凭据应匹配所选管理员')
+    await p.locator('tbody').getByText(tenant.admin, { exact: true }).first().waitFor()
+  }
+  await p.setViewportSize({ width: 390, height: 844 })
+  await p.locator('#bar .admin-trigger').click()
+  await p.getByRole('menuitem', { name: /alice@east/ }).click()
+  await p.getByRole('button', { name: /切换管理员.*alice/ }).waitFor()
 })

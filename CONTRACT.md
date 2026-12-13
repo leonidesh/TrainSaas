@@ -6,6 +6,7 @@ courses(id,tenantId,code,name,category,description,status,createdAt) draft/publi
 enrollments(id,tenantId,studentId,courseId,status,createdAt,completedOn) enrolled/completed/withdrawn
 证书模块创建 certificates 至少含 id,tenantId,enrollmentId,number,revokedAt (未吊销为NULL),expiresOn (长期为空字符串),issuedOn。供核心后端关联查询证书状态。
 认证后端请求头 Authorization: Bearer <当前机构的演示标识>，req.tenantId 数字由backend扩展FastifyRequest。除 GET /api/tenants 无需认证。所有路径前缀 /api，JSON直接返回，错误4xx {message}。列表直接返回数组（仅证书分页）。二进制下载用fetch blob。
+证书接口的操作者由 Authorization 请求头对应的租户管理员确定。请求正文中的 operator 不能指定身份，查询参数 operator 只筛选颁发人。批次按提交时的管理员记录操作。
 GET /tenants -> Tenant[] (包含token全部字段)；PATCH /settings {name,zone,userZone,logo,signature} -> Tenant
 GET /students, /courses 返回表数组；POST /students, /courses 新增；PATCH /students/:id, /courses/:id 修改部分字段。返回单条对象
 GET /students/template 和 /students/export?ids=1,2,3 和 /courses/:id/export -> xlsx

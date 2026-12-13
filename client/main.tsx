@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
-import { App, ConfigProvider, Button, Tooltip, Popover, Avatar, Form, Input, Select, Upload } from 'antd'
+import { App, ConfigProvider, Button, Tooltip, Dropdown, Avatar, Form, Input, Select, Upload } from 'antd'
 import {
   MenuFoldOutlined,
   MenuUnfoldOutlined,
@@ -10,7 +10,7 @@ import {
   SafetyCertificateOutlined,
   SettingOutlined,
   GlobalOutlined,
-  SwapOutlined,
+  DownOutlined,
   BankOutlined,
   CheckCircleFilled,
   UploadOutlined,
@@ -203,8 +203,7 @@ function Settings() {
 }
 function Site({ t, tenants, change }: { t: Tenant; tenants: Tenant[]; change: (t: Tenant) => void }) {
   const [page, P] = useState<Page>('students'),
-    [fold, F] = useState(false),
-    [switching, S] = useState(false)
+    [fold, F] = useState(false)
   const [revision, refresh] = React.useReducer((n) => n + 1, 0)
   const [stack, stackSet] = useState<Overlay[]>([])
   const { modal } = App.useApp()
@@ -265,28 +264,6 @@ function Site({ t, tenants, change }: { t: Tenant; tenants: Tenant[]; change: (t
     unsaved.current = false
   }
   const ch = stack.at(-1)
-  const choose = (
-    <div className="chooser">
-      <b>切换管理员</b>
-      {tenants.map((a) => (
-        <button
-          className={'account ' + (a.id === t.id ? 'selected' : '')}
-          key={a.id}
-          onClick={() => {
-            S(false)
-            if (a.id !== t.id) check(() => change(a))
-          }}
-        >
-          <Avatar style={{ background: a.id === 1 ? '#315fd8' : '#0d8b86' }}>{a.name.slice(0, 1)}</Avatar>
-          <span className="fill ellipsis">
-            {a.name}
-            <p className="small">{a.admin}</p>
-          </span>
-          {a.id === t.id && <CheckCircleFilled />}
-        </button>
-      ))}
-    </div>
-  )
   return (
     <Context.Provider
       value={{
@@ -375,12 +352,54 @@ function Site({ t, tenants, change }: { t: Tenant; tenants: Tenant[]; change: (t
               />
             </Tooltip>
             <span className="divider" />
-            <button className="account" onClick={() => S(!switching)} aria-label="当前管理员">
-              <Avatar style={{ background: '#e5eeff', color: '#2558cc', fontWeight: 600 }}>
-                {t.name.slice(0, 1)}
-              </Avatar>
-              <span className="hide-xs">{t.admin}</span>
-            </button>
+            <Dropdown
+              trigger={['click']}
+              placement="bottomRight"
+              menu={{
+                selectable: true,
+                selectedKeys: [String(t.id)],
+                onClick: ({ key }) => {
+                  const next = tenants.find((a) => String(a.id) === key)
+                  if (next && next.id !== t.id) check(() => change(next))
+                },
+                items: [
+                  {
+                    type: 'group',
+                    label: '切换管理员',
+                    children: tenants.map((a) => ({
+                      key: String(a.id),
+                      label: (
+                        <div className="admin-option">
+                          <Avatar style={{ background: a.id === 1 ? '#315fd8' : '#0d8b86' }}>
+                            {a.name.slice(0, 1)}
+                          </Avatar>
+                          <div className="fill ellipsis">
+                            <strong>{a.admin}</strong>
+                            <p className="small ellipsis">
+                              {a.name} · {a.zone}
+                            </p>
+                          </div>
+                          {a.id === t.id && <CheckCircleFilled />}
+                        </div>
+                      ),
+                    })),
+                  },
+                ],
+              }}
+            >
+              <button
+                type="button"
+                className="account admin-trigger"
+                aria-label={'切换管理员，当前为 ' + t.admin}
+                aria-haspopup="menu"
+              >
+                <Avatar style={{ background: t.id === 1 ? '#315fd8' : '#0d8b86' }}>
+                  {t.name.slice(0, 1)}
+                </Avatar>
+                <span className="hide-xs">{t.admin}</span>
+                <DownOutlined />
+              </button>
+            </Dropdown>
           </div>
         </header>
         <main className="panel" key={page}>
@@ -396,20 +415,6 @@ function Site({ t, tenants, change }: { t: Tenant; tenants: Tenant[]; change: (t
             <CertificateTable />
           )}
         </main>
-        <div className="switcher">
-          <Popover
-            trigger="click"
-            content={choose}
-            placement="topRight"
-            open={switching}
-            onOpenChange={S}
-            zIndex={1300}
-          >
-            <Button shape="round" icon={<SwapOutlined />}>
-              切换管理员
-            </Button>
-          </Popover>
-        </div>
         {ch && (
           <React.Fragment key={stack.length + ch.kind}>
             {['student', 'course', 'editStudent', 'editCourse', 'import', 'toggle'].includes(ch.kind) ? (
