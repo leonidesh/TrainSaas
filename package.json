@@ -1,0 +1,26 @@
+{
+  "name": "train-saas",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "npm run build -w @trainsaas/server && npm run build -w @trainsaas/client",
+    "start": "node build/index.js",
+    "check": "npm run check --workspaces",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.18.0",
+    "playwright-core": "^1.52.0",
+    "prettier": "^3.10.2",
+    "typescript": "~5.9.2",
+    "exceljs": "^4.4.0",
+    "luxon": "^3.6.0"
+  },
+  "workspaces": [
+    "client",
+    "server"
+  ],
+  "engines": {
+    "node": ">=22.13.0"
+  }
+}

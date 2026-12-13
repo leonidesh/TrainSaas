@@ -1,0 +1,85 @@
+import type { DatabaseSync } from 'node:sqlite'
+import type { FastifyInstance } from 'fastify'
+import { RequestError, required, text } from './core.js'
+import { CertStore, statusSql, type Form } from './cert-store.js'
+import { registerBatches } from './cert-batches.js'
+
+type Id = { Params: { id: string } }
+const columns = ['number', 'studentName', 'issuedOn', 'expiresOn']
+
+export function registerCertificates(app: FastifyInstance, db: DatabaseSync) {
+  const s = new CertStore(db)
+  app.get<{ Querystring: Record<string, string> }>('/api/certificates', async (req) => {
+    const t = s.tenant(req.tenantId)
+    const q = req.query
+    const filters: string[] = []
+    const values: Array<number | string> = [s.day(t), t.id]
+    const filter = (sql: string, ...args: string[]) => {
+      filters.push(sql)
+      values.push(...args)
+    }
+    if (text(q.q))
+      filter('(instr(lower(studentName),lower(?)) OR instr(lower(number),lower(?)))', q.q.trim(), q.q.trim())
+    if (text(q.studentCode)) filter('instr(lower(studentCode),lower(?))', q.studentCode.trim())
+    for (const key of ['studentId', 'courseId', 'operator', 'status']) {
+      if (text(q[key])) filter(key + '=?', q[key].trim())
+    }
+    if (text(q.from)) filter('issuedOn>=?', q.from)
+    if (text(q.to)) filter('issuedOn<=?', q.to)
+    const sort = columns.includes(q.sort) ? q.sort : 'issuedOn'
+    const order = q.order === 'asc' ? 'ASC' : 'DESC'
+    const by =
+      (sort === 'expiresOn' ? "(expiresOn='') ASC, " : '') +
+      sort +
+      ' COLLATE NOCASE ' +
+      order +
+      ', number DESC'
+    const records =
+      `FROM (SELECT *,${statusSql} status FROM certificates WHERE tenantId=?)` +
+      (filters.length ? ' WHERE ' + filters.join(' AND ') : '')
+    const page = Math.max(1, Math.floor(Number(q.page) || 1))
+    const size = Math.min(100, Math.max(1, Math.floor(Number(q.pageSize) || 20)))
+    const { total } = s.need<{ total: number }>('SELECT COUNT(*) total ' + records, ...values)
+    const items = db
+      .prepare('SELECT * ' + records + ' ORDER BY ' + by + ' LIMIT ? OFFSET ?')
+      .all(...values, size, (page - 1) * size)
+    return { items, total }
+  })
+  app.get<Id>('/api/certificates/:id', async (req) => {
+    const t = s.tenant(req.tenantId)
+    const c = s.cert(t, Number(req.params.id))
+    const logs = db
+      .prepare('SELECT * FROM cert_logs WHERE tenantId=? AND certificateId=? ORDER BY id DESC')
+      .all(t.id, c.id)
+    const { attempt } = s.need<{ attempt: number }>(
+      `SELECT COUNT(*) attempt FROM enrollments
+      WHERE tenantId=? AND studentId=? AND courseId=? AND id<=? AND status='completed'`,
+      t.id,
+      c.studentId,
+      c.courseId,
+      c.enrollmentId,
+    )
+    return { ...c, attempt: Math.max(1, attempt), logs }
+  })
+  app.get<Id>('/api/certificates/:id/png', async (req, reply) => {
+    const c = s.cert(s.tenant(req.tenantId), Number(req.params.id))
+    if (c.status !== 'valid') throw new RequestError('仅有效证书允许下载', 409)
+    const image = s.need<{ png: Uint8Array }>('SELECT png FROM cert_images WHERE certificateId=?', c.id)
+    return reply
+      .type('image/png')
+      .header('Cache-Control', 'no-store')
+      .header('Content-Disposition', 'inline; filename="' + c.number + '.png"')
+      .send(Buffer.from(image.png))
+  })
+  app.post<{ Body: Form }>('/api/certificates/preview', async (req, reply) => {
+    const png = await s.single(s.tenant(req.tenantId), req.body ?? {}, true)
+    return reply.type('image/png').header('Cache-Control', 'no-store').send(png)
+  })
+  app.post<{ Body: Form }>('/api/certificates', async (req) =>
+    s.single(s.tenant(req.tenantId), req.body ?? {}, false),
+  )
+  app.post<Id & { Body: { reason: string } }>('/api/certificates/:id/revoke', async (req) =>
+    s.revoke(s.tenant(req.tenantId), Number(req.params.id), required(req.body?.reason, '吊销原因')),
+  )
+  registerBatches(app, s)
+}
