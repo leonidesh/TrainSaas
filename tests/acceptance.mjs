@@ -7,14 +7,27 @@ import { execFileSync } from 'node:child_process'
 import { chromium } from 'playwright-core'
 import ExcelJS from 'exceljs'
 import { isDeepStrictEqual as equal } from 'node:util'
+import { parseString } from '@fast-csv/parse'
+import { createHash } from 'node:crypto'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+
+async function csvRows(file) {
+  const rows = []
+  for await (const row of parseString(file.toString(), { headers: true })) rows.push(row)
+  return rows
+}
 
 mkdirSync('work', { recursive: true })
 const dir = mkdtempSync(resolve('work', 'acceptance-'))
 const results = {}
-async function inspect(path, run) {
+async function inspect(path, run, fixedClock = false) {
   const cleanup = []
   try {
-    const s = await service({ after: (f) => cleanup.push(f) }, { quick: true, path: resolve(dir, path) })
+    const s = await service(
+      { after: (f) => cleanup.push(f) },
+      { quick: true, path: resolve(dir, path), fixedClock },
+    )
     const db = new DatabaseSync(s.db)
     cleanup.push(() => db.close())
     const tenants = await s.api('tenants')
@@ -70,6 +83,13 @@ await inspect('quick.sqlite', async (s, db, req, tenants) => {
     after: counts(),
   })
   const body = { courseId, requestId: crypto.randomUUID() }
+  const west = (await bob('certificates')).data.items[0]
+  const exported = await csvRows((await bob('certificates/export.csv?tenantId=1')).data)
+  a.csvWestOnly = equal(
+    exported.map((r) => r.证书编号),
+    [west.number],
+  )
+  a.csvEastRows = (await csvRows((await bob('certificates/export.csv?courseId=' + courseId)).data)).length
   const send = () => api('batches', body)
   const calls = await Promise.all(Array.from({ length: 10 }, send))
   const id = calls[0].id
@@ -108,52 +128,64 @@ await inspect('quick.sqlite', async (s, db, req, tenants) => {
   results.A7 = [await state(), (await revoke()).status, await state(), (await revoke()).status, await state()]
   console.log(JSON.stringify(results))
 })
-await inspect('time.sqlite', async (s, db, req, tenants) => {
-  const stamp = '2026-01-10T13:30:00Z'
-  const browser = await chromium.launch({ channel: 'chrome', headless: true })
-  try {
-    const times = (results.A5 = { stamp, chrome: browser.version(), cases: [] })
-    for (const t of tenants) {
-      const day = t.id === 1 ? '2026-01-11' : '2026-01-10'
-      db.prepare('UPDATE certificates SET createdAt=?,issuedOn=? WHERE tenantId=?').run(stamp, day, t.id)
-      const c = (await req(t.id - 1, 'certificates')).data.items[0]
-      for (const timezoneId of ['UTC', t.zone]) {
-        const page = await browser.newPage({
-          timezoneId,
-          locale: 'zh-CN',
-          viewport: { width: 1440, height: 900 },
-        })
-        page.setDefaultTimeout(6000)
-        await page.addInitScript((id) => localStorage.setItem('train-tenant', String(id)), t.id)
-        await page.goto(s.url)
-        await page.locator('nav button').filter({ hasText: '证书管理' }).click()
-        const link = page.getByText(c.number, { exact: true }).first()
-        const row = await link.locator('xpath=ancestor::tr').innerText()
-        await link.click()
-        const drawer = page.locator('.ant-drawer-body:visible')
-        await drawer.getByText('实际颁发时间').waitFor()
-        const text = await drawer.innerText()
-        times.cases.push({
-          zone: t.zone,
-          timezoneId,
-          list: row,
-          detail: text.match(/实际颁发时间\s*([0-9: -]+)/)?.[1] || text.slice(0, 300),
-        })
-        await page.screenshot({ path: resolve(dir, t.id + '-' + timezoneId.replace('/', '-') + '.png') })
-        await page.close()
+await inspect(
+  'time.sqlite',
+  async (s, db, req, tenants) => {
+    const stamp = '2026-01-10T13:30:00Z'
+    const browser = await chromium.launch({ channel: 'chrome', headless: true })
+    try {
+      const times = (results.A5 = { stamp, chrome: browser.version(), cases: [] })
+      for (const t of tenants) {
+        const day = t.id === 1 ? '2026-01-11' : '2026-01-10'
+        const c = (await req(t.id - 1, 'certificates')).data.items[0]
+        assert.equal(Date.parse(c.createdAt), Date.parse(stamp))
+        assert.equal(c.issuedOn, day)
+        for (const timezoneId of ['UTC', t.zone]) {
+          const page = await browser.newPage({
+            timezoneId,
+            locale: 'zh-CN',
+            viewport: { width: 1440, height: 900 },
+          })
+          page.setDefaultTimeout(6000)
+          await page.addInitScript((id) => localStorage.setItem('train-tenant', String(id)), t.id)
+          await page.goto(s.url)
+          await page.locator('nav button').filter({ hasText: '证书管理' }).click()
+          const link = page.getByText(c.number, { exact: true }).first()
+          const row = await link.locator('xpath=ancestor::tr').innerText()
+          const download = page.waitForEvent('download')
+          await page.getByRole('button', { name: '导出 CSV' }).click()
+          const file = await download
+          const [entry] = await csvRows(readFileSync(await file.path()))
+          assert.equal(entry.证书编号, c.number)
+          await link.click()
+          const drawer = page.locator('.ant-drawer-body:visible')
+          await drawer.getByText('实际颁发时间').waitFor()
+          const text = await drawer.innerText()
+          times.cases.push({
+            zone: t.zone,
+            timezoneId,
+            list: row,
+            csvDay: entry.颁发日期,
+            csvTime: entry.实际颁发时间,
+            detail: text.match(/实际颁发时间\s*([0-9: -]+)/)?.[1] || text.slice(0, 300),
+          })
+          await page.screenshot({ path: resolve(dir, t.id + '-' + timezoneId.replace('/', '-') + '.png') })
+          await page.close()
+        }
       }
+      console.log(times)
+    } finally {
+      await browser.close()
     }
-    console.log(times)
-  } finally {
-    await browser.close()
-  }
-})
+  },
+  true,
+)
 execFileSync(process.execPath, [resolve('build/load.js'), 'East'], { cwd: dir, windowsHide: true })
-await inspect('data/load-east.sqlite', async (s, db, req) => {
+await inspect('data/load-east.sqlite', async (s, db, req, tenants) => {
   const query = 'q=Learner&sort=studentName&order=asc'
   const expected = db
     .prepare(
-      "SELECT id,studentName FROM certificates WHERE tenantId=1 AND studentName LIKE '%Learner%' ORDER BY studentName COLLATE NOCASE ASC,number DESC",
+      "SELECT id,number,studentName,issuedOn,operator FROM certificates WHERE tenantId=1 AND studentName LIKE '%Learner%' ORDER BY studentName COLLATE NOCASE ASC,number DESC",
     )
     .all()
   const a = (results.A6 = {
@@ -164,9 +196,48 @@ await inspect('data/load-east.sqlite', async (s, db, req) => {
     exports: [],
     pages: [],
   })
-  async function download(route) {
-    const r = await req(0, route + '?' + query)
-    a.exports.push({ route, status: r.status, type: r.type, ms: r.ms })
+  async function download(first) {
+    const start = performance.now()
+    const res = await fetch(s.url + '/api/certificates/export.csv?' + query, {
+      headers: { authorization: 'Bearer ' + tenants[0].token },
+      signal: AbortSignal.timeout(60000),
+    })
+    assert.equal(res.status, 200)
+    assert.match(res.headers.get('content-type'), /^text\/csv/)
+    const chunks = []
+    let listing
+    for await (const part of res.body) {
+      chunks.push(part)
+      if (first && chunks.length === 1) {
+        a.firstByteMs = Math.round(performance.now() - start)
+        listing = list(1).then(() => {
+          a.listDoneMs = Math.round(performance.now() - start)
+        })
+      }
+    }
+    const ms = Math.round(performance.now() - start)
+    await listing
+    const bytes = Buffer.concat(chunks)
+    const rows = await csvRows(bytes)
+    const match =
+      rows.length === expected.length &&
+      rows.every((r, i) => {
+        const e = expected[i]
+        return (
+          r.证书编号 === e.number &&
+          r.学员 === e.studentName &&
+          r.颁发日期 === e.issuedOn &&
+          r.操作者 === e.operator
+        )
+      })
+    a.exports.push({
+      status: res.status,
+      ms,
+      bytes: bytes.length,
+      rows: rows.length,
+      match,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+    })
   }
   async function list(page) {
     const r = await req(0, 'certificates?' + query + '&pageSize=100&page=' + page)
@@ -184,9 +255,8 @@ await inspect('data/load-east.sqlite', async (s, db, req) => {
         ),
     })
   }
-  await Promise.all([download('certificates/export.csv'), list(1)])
-  await download('certificates/export.csv')
-  await download('certificates/export')
+  await download(true)
+  await download(false)
   for (const page of [2, 1000, 1, 2, 1000]) await list(page)
   a.dates = []
   for (const order of ['asc', 'desc']) {
@@ -209,3 +279,54 @@ await inspect('data/load-east.sqlite', async (s, db, req) => {
   }
   console.log(JSON.stringify(a))
 })
+
+const { A1, A2, A3, A4, A5, A6, A7 } = results
+assert.deepEqual(A1.list, [2])
+assert.equal(A1.filtered + A1.studentRows + A1.csvEastRows, 0)
+assert.ok(A1.sameAsMissing && A1.csvWestOnly)
+for (const key of ['detail', 'png', 'courseExport', 'preview', 'submit', 'zip', 'batch'])
+  assert.equal(A1[key], 404, key)
+assert.deepEqual(A1.before, A1.after)
+assert.equal(A2.ids.length, 12)
+assert.equal(new Set(A2.ids).size, 1)
+assert.ok(A2.same)
+assert.deepEqual(A2.after, { certificates: 3, cert_logs: 3, cert_batches: 1, cert_items: 3 })
+assert.deepEqual(
+  A2.audit.map((x) => x.logs),
+  [1],
+)
+assert.deepEqual(
+  A3.misuse.map((x) => x.status),
+  [409, 409],
+)
+assert.ok(A3.unchanged)
+assert.deepEqual(A3.after, A2.after)
+assert.deepEqual(Object.fromEntries(A4.map((x) => [x.studentName, [x.status, x.reason]])), {
+  'Alex Lee': ['issued', ''],
+  'Sam Taylor': ['skipped', '尚未结业'],
+  'Jamie Chen': ['skipped', '本次选课已有证书'],
+})
+assert.equal(A5.cases.length, 4)
+for (const c of A5.cases) {
+  const time = c.zone === 'Australia/Sydney' ? '2026-01-11 00:30' : '2026-01-10 21:30'
+  assert.equal(c.detail, time)
+  assert.equal(c.csvTime, time)
+  assert.equal(c.csvDay, time.slice(0, 10))
+  assert.ok(c.list.includes(c.csvDay))
+}
+assert.ok(A6.dates.every((d) => d.match))
+assert.equal(A6.counts.find((x) => x.tenantId === 1).n, 100000)
+assert.equal(A6.matches, 99999)
+assert.ok(A6.distinct < A6.matches)
+assert.ok(A6.pages.every((p) => p.match && p.status === 200 && p.total === A6.matches))
+assert.ok(A6.exports.every((x) => x.match && x.ms < 60000))
+assert.equal(A6.exports[0].sha256, A6.exports[1].sha256)
+assert.ok(A6.firstByteMs <= A6.listDoneMs && A6.listDoneMs < A6.exports[0].ms)
+assert.deepEqual(A7, [
+  { status: 'valid', logs: 0 },
+  200,
+  { status: 'revoked', logs: 1 },
+  409,
+  { status: 'revoked', logs: 1 },
+])
+console.log('A1–A7 PASS')
