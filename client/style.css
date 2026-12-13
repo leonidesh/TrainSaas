@@ -593,3 +593,13 @@ nav hr {
     padding: 16px;
   }
 }
+
+.completion-bar {
+  padding: 12px 18px;
+  background: #f4f8ff;
+  border-block: 1px solid #e5edfc;
+  color: #354a6d;
+}
+.completion-bar b {
+  color: var(--blue);
+}

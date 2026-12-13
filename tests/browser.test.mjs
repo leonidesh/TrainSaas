@@ -232,3 +232,68 @@ test('课程详情锁定课程，双击仅提交一次，跨页处理并显示�
   await drawer.getByRole('button', { name: '颁发记录' }).click()
   await modal.getByText('Safety 101', { exact: true }).waitFor()
 })
+test('课程批量结业：勾选、筛选、跨页全选、防重及结业后可发证', async (t) => {
+  const { api, url } = await service(t, { quick: true })
+  const [c] = await api('courses')
+  const other = await api('courses', { name: '另一课程', status: 'published' })
+  const rows = Array.from({ length: 16 }, (_, i) => ({
+    row: i + 2,
+    name: '测试学员' + String(i).padStart(2, '0'),
+  }))
+  await api('students/import', { rows })
+  const studentIds = (await api('students')).slice(0, 16).map((r) => r.id)
+  await api('enrollments', { studentIds, courseIds: [c.id, other.id] })
+  await api('students/' + studentIds[0], { active: 0 }, { method: 'PATCH' })
+  const withdrawn = (await api('enrollments')).find(
+    (e) => e.courseId === c.id && e.studentId === studentIds[1],
+  )
+  await api('enrollments/' + withdrawn.id + '/withdraw', { reason: '退课测试' })
+  const browser = await chromium.launch({ channel: 'chrome', headless: true })
+  t.after(() => browser.close())
+  const p = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
+  p.setDefaultTimeout(7000)
+  const requests = []
+  p.on('request', (r) => {
+    if (r.url() === url + '/api/enrollments/complete') requests.push(r.postDataJSON())
+  })
+  await p.goto(url)
+  await p.locator('nav button').filter({ hasText: '课程管理' }).click()
+  await p.getByRole('button', { name: 'Safety 101' }).click()
+  const drawer = p.locator('.ant-drawer:visible')
+  const modal = p.locator('.ant-modal:visible').last()
+  const action = drawer.locator('.completion-bar button.ant-btn-primary')
+  await drawer.getByText(/批量结业.*全部 15 人/).waitFor()
+  const search = drawer.getByPlaceholder('搜索学员、学号、课程名称或编号')
+  await search.fill('测试学员0')
+  await drawer.getByText(/批量结业.*筛选 10 人/).waitFor()
+  await drawer.locator('tr.ant-table-row input[type=checkbox]:enabled').first().check()
+  await drawer.getByText(/批量结业.*已选 1 人/).waitFor()
+  await action.click()
+  await modal.getByText(/将为 1 条/).waitFor()
+  await modal.getByRole('button', { name: '确认结业' }).dblclick()
+  await modal.getByText(/成功 1 条/).waitFor()
+  await modal.locator('.ant-btn-primary').click()
+  await drawer.getByText(/批量结业.*全部 14 人/).waitFor()
+  await action.click()
+  await modal.getByText(/将为 14 条/).waitFor()
+  await modal.getByText(/结业日期.*Australia\/Sydney/).waitFor()
+  await modal.getByRole('button', { name: '确认结业' }).dblclick()
+  await modal.getByText(/成功 14 条/).waitFor()
+  assert.deepEqual(
+    requests.map((r) => r.ids.length),
+    [1, 14],
+  )
+  await modal.locator('.ant-btn-primary').click()
+  await drawer.getByText(/批量结业.*全部 0 人/).waitFor()
+  assert.ok(await action.isDisabled())
+  const records = await api('enrollments')
+  assert.equal(records.filter((e) => e.courseId === c.id && e.status === 'completed').length, 17)
+  assert.equal(records.filter((e) => e.courseId === other.id && e.status === 'completed').length, 0)
+  assert.equal((await api('certificates')).total, 1)
+  assert.equal(
+    (await api('enrollments', null, { tenant: 'b' })).filter((r) => r.status === 'enrolled').length,
+    1,
+  )
+  await drawer.getByRole('button', { name: /批量颁发证书/ }).click()
+  await modal.getByText('预计颁发 16 人').waitFor()
+})

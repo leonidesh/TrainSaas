@@ -88,7 +88,11 @@ export function EnrollmentTable({ scope }: { scope?: { studentId?: number; cours
   const rows = enrollments.filter(matches)
   const active = new Set(students.filter((s) => s.active).map((s) => s.id))
   const selectable = (r: Row) => r.status === 'enrolled' && active.has(r.studentId)
-  const selected = rows.filter((r) => ids.includes(r.id) && selectable(r))
+  const eligible = rows.filter(selectable)
+  const chosen = new Set(ids)
+  const selected = eligible.filter((r) => chosen.has(r.id))
+  const target = ids.length ? selected : eligible
+  const filtered = !!(q.trim() || range || status)
   const reset = () => {
     Q('')
     S(undefined)
@@ -186,12 +190,31 @@ export function EnrollmentTable({ scope }: { scope?: { studentId?: number; cours
               清空筛选
             </Button>
           )}
-          {!!selected.length && (
+          {!scope?.courseId && !!selected.length && (
             <Button type="primary" onClick={() => open('complete', selected)}>
               批量结业（{selected.length}）
             </Button>
           )}
         </div>
+        {!!scope?.courseId && (
+          <div className="split completion-bar">
+            <div className="flexline">
+              <span>
+                {filtered ? '筛选结果' : '本课程'}可结业 <b>{eligible.length}</b> 人
+              </span>
+              {ids.length > 0 ? (
+                <Button size="small" type="link" onClick={() => I([])}>
+                  取消选择
+                </Button>
+              ) : (
+                <span className="small">默认跨页处理，勾选后只处理已选学员。</span>
+              )}
+            </div>
+            <Button type="primary" disabled={!target.length} onClick={() => open('complete', target)}>
+              批量结业（{ids.length ? '已选' : filtered ? '筛选' : '全部'} {target.length} 人）
+            </Button>
+          </div>
+        )}
         <Grid
           rows={rows}
           columns={columns}
@@ -250,15 +273,23 @@ function EnrollDialog({ complete, data }: { complete: boolean; data?: any }) {
   const failed = results?.filter((r) => !r.ok) || []
   const retry = () =>
     run(async () => {
+      if (complete) {
+        const retried: Row[] = await api('enrollments/complete', {
+          ids: failed.map((r) => r.id),
+          completedOn: date.format('YYYY-MM-DD'),
+        })
+        const byId = new Map(retried.map((r) => [r.id, r]))
+        R(results!.map((r) => byId.get(r.id) ?? r))
+        refresh()
+        return
+      }
       const updated: Row[] = []
       for (const r of results!) {
         if (r.ok) {
           updated.push(r)
           continue
         }
-        const next = complete
-          ? await api('enrollments/complete', { ids: [r.id], completedOn: date.format('YYYY-MM-DD') })
-          : await api('enrollments', { studentIds: [r.studentId], courseIds: [r.courseId] })
+        const next = await api('enrollments', { studentIds: [r.studentId], courseIds: [r.courseId] })
         updated.push(next[0])
       }
       R(updated)
@@ -271,8 +302,12 @@ function EnrollDialog({ complete, data }: { complete: boolean; data?: any }) {
   return (
     <Modal
       open
-      title={results ? '操作结果' : complete ? '确认结业' : '为学员选课'}
+      title={results ? '操作结果' : complete ? (count > 1 ? '批量结业' : '确认结业') : '为学员选课'}
       onCancel={back}
+      closable={!busy}
+      keyboard={!busy}
+      cancelButtonProps={{ disabled: busy }}
+      styles={{ body: { maxHeight: 'calc(100dvh - 200px)', overflowY: 'auto' } }}
       confirmLoading={busy}
       width={640}
       maskClosable={false}
@@ -284,14 +319,14 @@ function EnrollDialog({ complete, data }: { complete: boolean; data?: any }) {
                 仅重试未成功项
               </Button>
             )}
-            <Button type="primary" onClick={back}>
+            <Button type="primary" disabled={busy} onClick={back}>
               完成
             </Button>
           </div>
         ) : undefined
       }
       okText={action}
-      okButtonProps={{ disabled: !count }}
+      okButtonProps={{ disabled: !count || busy }}
       onOk={req}
     >
       {results ? (
@@ -303,7 +338,7 @@ function EnrollDialog({ complete, data }: { complete: boolean; data?: any }) {
             compact
             rows={results}
             width={560}
-            rowKey={(r: Row) => r.studentId + '-' + r.courseId}
+            rowKey={(r: Row) => r.id ?? r.studentId + '-' + r.courseId}
             columns={[
               ...columns,
               {
@@ -332,9 +367,9 @@ function EnrollDialog({ complete, data }: { complete: boolean; data?: any }) {
           </div>
           {complete ? (
             <>
-              <Grid rows={data} columns={columns} compact width={550} />
               <div>结业日期（{t.zone}）</div>
               <DatePicker
+                disabled={busy}
                 value={date}
                 allowClear={false}
                 disabledDate={(v) => past(v, t)}
@@ -343,6 +378,8 @@ function EnrollDialog({ complete, data }: { complete: boolean; data?: any }) {
                   dirty(true)
                 }}
               />
+              <p>确认后仅更新结业状态。需要发证时，请另行颁发证书。</p>
+              <Grid rows={data} columns={columns} compact width={550} />
             </>
           ) : (
             <>
